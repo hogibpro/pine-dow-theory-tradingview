@@ -1,0 +1,356 @@
+//@version=6
+indicator("1. Dow Theory VA Tích lũy Nền giá (Pro)", overlay=true, max_labels_count=500, max_bars_back=500)
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║         CÀI ĐẶT THÔNG SỐ                                     ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+// --- LÝ THUYẾT DOW ---
+length       = input.int(10, "Độ trễ dò Đỉnh/Đáy Dow (Số nến)", group="Lý Thuyết Dow", minval=3)
+ema_len      = input.int(9,  "Chu kỳ EMA nhận diện KT", group="Lý Thuyết Dow", minval=3)
+
+// --- VOLUME ---
+vol_ma_len   = input.int(20, "Chu kỳ MA Volume", group="Volume Confirmation", minval=5)
+vol_mult     = input.float(1.0, "Hệ số Volume xác nhận (x MA)", group="Volume Confirmation", minval=0.5, step=0.1)
+
+// --- CHIẾN THUẬT NỀN GIÁ ---
+box_len      = input.int(5, "Số nến tạo Nền giá (Đi ngang)", group="Chiến Thuật (Nền Giá Phẳng)", minval=3)
+box_pct      = input.float(4.0, "Biên độ Nền giá % (Tối đa)", group="Chiến Thuật (Nền Giá Phẳng)", minval=1.0, step=0.5)
+
+// --- GIAO DIỆN ---
+show_bg      = input.bool(true, "Hiện nền màu xu hướng", group="Giao Diện")
+show_table   = input.bool(true, "Hiện bảng Dashboard", group="Giao Diện")
+show_vol_bar = input.bool(true, "Hiện Volume bars (overlay)", group="Giao Diện")
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 1: DÒ ĐỈNH/ĐÁY DOW — PIVOT HIGH/LOW                  ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+ph = ta.pivothigh(high, length, length)
+pl = ta.pivotlow(low, length, length)
+
+var float last_ph  = na
+var float last_pl  = na
+var float prev_ph  = na
+var float prev_pl  = na
+
+// Loại đỉnh/đáy hiện tại
+var string peak_type   = "N/A"
+var string trough_type = "N/A"
+
+// --- Xử lý Đỉnh ---
+if not na(ph)
+    prev_ph  := last_ph
+    last_ph  := ph
+    if na(prev_ph) or ph > prev_ph
+        peak_type := "HH"
+        label.new(bar_index[length], ph,
+             "HH (Đỉnh Cao Hơn)\nGiá: " + str.tostring(ph, "#.##") + "\nCản mạnh",
+             color=color.red, textcolor=color.white,
+             style=label.style_label_down, size=size.small)
+    else
+        peak_type := "LH"
+        label.new(bar_index[length], ph,
+             "LH (Đỉnh Thấp Hơn)\nGiá: " + str.tostring(ph, "#.##") + "\nRủi ro yếu dần",
+             color=color.red, textcolor=color.white,
+             style=label.style_label_down, size=size.small)
+
+// --- Xử lý Đáy ---
+if not na(pl)
+    prev_pl  := last_pl
+    last_pl  := pl
+    if na(prev_pl) or pl > prev_pl
+        trough_type := "HL"
+        label.new(bar_index[length], pl,
+             "HL (Đáy Khỏe)\nGiá: " + str.tostring(pl, "#.##") + "\nHỗ trợ cứng",
+             color=color.green, textcolor=color.white,
+             style=label.style_label_up, size=size.small)
+    else
+        trough_type := "LL"
+        label.new(bar_index[length], pl,
+             "LL (Thủng Đáy)\nGiá: " + str.tostring(pl, "#.##") + "\nGãy xu hướng",
+             color=color.green, textcolor=color.white,
+             style=label.style_label_up, size=size.small)
+
+// --- Vẽ đường kháng cự / hỗ trợ ---
+plot(last_ph, color=color.new(color.red, 40),   style=plot.style_linebr, linewidth=1, title="Đường Kháng Cự (Đỉnh)")
+plot(last_pl, color=color.new(color.green, 40), style=plot.style_linebr, linewidth=1, title="Đường Hỗ Trợ (Đáy)")
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 2: XÁC NHẬN XU HƯỚNG DOW (KẾT HỢP ĐỈNH + ĐÁY)       ║
+// ║  Nguyên lý: Uptrend = HH + HL, Downtrend = LH + LL           ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+// Xác nhận xu hướng bằng CẢ đỉnh VÀ đáy (đúng Dow Theory)
+bool has_prev_data = not na(prev_ph) and not na(prev_pl)
+bool is_uptrend    = has_prev_data and (last_ph > prev_ph) and (last_pl > prev_pl)
+bool is_downtrend  = has_prev_data and (last_ph < prev_ph) and (last_pl < prev_pl)
+bool is_sideways   = has_prev_data and not is_uptrend and not is_downtrend
+
+string trend_state = is_uptrend ? "UPTREND ▲" : is_downtrend ? "DOWNTREND ▼" : is_sideways ? "SIDEWAYS ◆" : "CHƯA XÁC ĐỊNH"
+
+// --- Nền màu theo xu hướng ---
+bg_col = is_uptrend ? color.new(color.green, 92) : is_downtrend ? color.new(color.red, 92) : is_sideways ? color.new(color.green, 92) : na
+bgcolor(show_bg ? bg_col : na, title="Nền xu hướng Dow")
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 3: VOLUME CONFIRMATION (Nguyên lý Dow #5)               ║
+// ║  "Volume phải xác nhận xu hướng"                               ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+vol_ma       = ta.sma(volume, vol_ma_len)
+vol_confirm  = volume > (vol_ma * vol_mult)
+vol_weak     = volume < (vol_ma * 0.7)
+
+// Volume trung bình giảm dần (dùng cho giai đoạn tích lũy)
+vol_ma_short = ta.sma(volume, 5)
+vol_declining = vol_ma_short < vol_ma
+
+// Hiển thị trạng thái volume
+string vol_status = vol_confirm ? "MẠNH ✓" : vol_weak ? "YẾU ✗" : "BÌNH THƯỜNG"
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 4: NHẬN DIỆN 3 GIAI ĐOẠN DOW                            ║
+// ║  1. Accumulation (Tích lũy)                                    ║
+// ║  2. Public Participation (Đại chúng tham gia)                  ║
+// ║  3. Distribution (Phân phối)                                   ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+// Giai đoạn 1 — Tích lũy: Sideways + Volume giảm dần
+// Smart money đang âm thầm mua, giá đi ngang, volume thấp
+bool is_accumulation = is_sideways and vol_declining
+
+// Giai đoạn 2 — Đại chúng tham gia: Uptrend + Volume tăng rõ
+// Tin tốt lan rộng, đám đông nhảy vào, volume bùng nổ
+bool is_participation = is_uptrend and vol_confirm
+
+// Giai đoạn 3 — Phân phối: Sideways (sau uptrend) + Volume tăng đột biến
+// Smart money bán ra, giá lình xình nhưng volume cao bất thường
+// Dùng var để theo dõi nếu trước đó là uptrend
+var bool was_uptrend = false
+if is_uptrend
+    was_uptrend := true
+if is_downtrend
+    was_uptrend := false
+
+bool is_distribution = is_sideways and was_uptrend and vol_confirm
+
+string dow_phase = is_accumulation ? "TÍCH LŨY (Acc)" : is_participation ? "ĐẠI CHÚNG (Part)" : is_distribution ? "PHÂN PHỐI (Dist)" : "KHÔNG RÕ"
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 5: TÍN HIỆU MUA/BÁN DOW THEORY + EMA + VOLUME          ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+ema_kt = ta.ema(close, ema_len)
+plot(ema_kt, color=color.new(color.blue, 70), title="Đường mốc KT (EMA)")
+
+// ---------------------------------------------------------------
+// TÍN HIỆU 1: KẾT THÚC GIẢM (KT) — Mua dò 30%
+// Điều kiện chặt hơn bản gốc:
+//   - Close cắt lên EMA
+//   - Close vẫn dưới đỉnh Dow gần nhất (chưa breakout)
+//   - Close phải TRÊN đáy Dow gần nhất (không trong vùng sụp đổ)
+//   - Volume phải xác nhận (smart money đang mua)
+// ---------------------------------------------------------------
+kt_signal = ta.crossover(close, ema_kt) and
+             (close < last_ph) and
+             (close > last_pl) and
+             vol_confirm
+
+plotshape(kt_signal, title="Kết thúc giảm",
+     style=shape.labelup, location=location.belowbar,
+     color=color.fuchsia,
+     text="KT\n(Mua dò 30%)\nVol ✓",
+     textcolor=color.white, size=size.normal)
+
+// ---------------------------------------------------------------
+// TÍN HIỆU 2: DOW BREAKOUT — Xác nhận mua 100%
+// Điều kiện:
+//   - Close vượt đỉnh Dow gần nhất
+//   - Volume xác nhận (breakout thật, không phải trap)
+//   - Nếu không có volume → cảnh báo breakout yếu
+// ---------------------------------------------------------------
+dow_buy_strong = ta.crossover(close, last_ph) and vol_confirm
+dow_buy_weak   = ta.crossover(close, last_ph) and not vol_confirm
+
+plotshape(dow_buy_strong, title="Dow Breakout Mạnh",
+     style=shape.labelup, location=location.belowbar,
+     color=color.blue,
+     text="XÁC NHẬN DOW\n(Mua 100%)\nVol ✓",
+     textcolor=color.white, size=size.normal)
+
+plotshape(dow_buy_weak, title="Dow Breakout Yếu (Cảnh báo)",
+     style=shape.labelup, location=location.belowbar,
+     color=color.navy,
+     text="BREAKOUT YẾU\n(Vol thấp ⚠)\nCân nhắc mua 50%",
+     textcolor=color.white, size=size.normal)
+
+// ---------------------------------------------------------------
+// TÍN HIỆU 3: GÃY DOW — Bán cắt lỗ
+// Điều kiện:
+//   - Close thủng đáy Dow gần nhất
+//   - Volume xác nhận (breakdown thật)
+//   - Nếu vol yếu → có thể là false breakdown (bear trap)
+// ---------------------------------------------------------------
+dow_sell_strong = ta.crossunder(close, last_pl) and vol_confirm
+dow_sell_weak   = ta.crossunder(close, last_pl) and not vol_confirm
+
+plotshape(dow_sell_strong, title="Dow Breakdown Mạnh",
+     style=shape.labeldown, location=location.abovebar,
+     color=color.orange,
+     text="GÃY DOW\n(BÁN CẮT LỖ)\nVol ✓",
+     textcolor=color.white, size=size.normal)
+
+plotshape(dow_sell_weak, title="Dow Breakdown Yếu (Bear Trap?)",
+     style=shape.labeldown, location=location.abovebar,
+     color=color.maroon,
+     text="GÃY DOW YẾU\n(Bear Trap?)\nGiữ quan sát",
+     textcolor=color.white, size=size.normal)
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 6: CHIẾN THUẬT BỨT PHÁ NỀN GIÁ PHẲNG (LÁ CỜ)         ║
+// ║  + Thêm Volume Confirmation                                   ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+recent_hh = ta.highest(high[1], box_len)
+recent_ll = ta.lowest(low[1], box_len)
+
+// Điều kiện 1: Nền giá chặt (biên độ ≤ box_pct %)
+is_tight_box = ((recent_hh - recent_ll) / recent_ll) * 100 <= box_pct
+
+// Điều kiện 2: Giá đâm thủng mép trên + Volume xác nhận
+box_breakout_strong = is_tight_box and ta.crossover(close, recent_hh) and vol_confirm
+box_breakout_weak   = is_tight_box and ta.crossover(close, recent_hh) and not vol_confirm
+
+plotshape(box_breakout_strong, title="Breakout Nền Giá Mạnh",
+     style=shape.flag, location=location.belowbar,
+     color=color.yellow,
+     text="BỨT PHÁ\nNỀN GIÁ ✓\nVol Mạnh",
+     textcolor=color.black, size=size.normal)
+
+plotshape(box_breakout_weak, title="Breakout Nền Giá Yếu",
+     style=shape.flag, location=location.belowbar,
+     color=color.olive,
+     text="BỨT PHÁ YẾU\nVol Thấp ⚠",
+     textcolor=color.white, size=size.normal)
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 7: CẢNH BÁO PHÂN KỲ DOW (Divergence Warning)            ║
+// ║  Giá tạo đỉnh mới nhưng Volume không tăng → Cảnh báo yếu     ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+// Cảnh báo khi giá breakout đỉnh nhưng volume yếu hơn bình thường
+// Đây là dấu hiệu xu hướng sắp đuối sức (theo Dow)
+bool price_new_high = not na(ph) and (peak_type == "HH")
+bool vol_div_warn   = price_new_high and vol_weak
+
+plotshape(vol_div_warn, title="Phân kỳ Volume",
+     style=shape.labeldown, location=location.abovebar,
+     color=color.purple,
+     text="⚠ PHÂN KỲ VOL\nĐỉnh mới + Vol yếu",
+     textcolor=color.white, size=size.normal)
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 8: DASHBOARD — BẢNG THÔNG TIN TỔNG HỢP                  ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+// Màu nền dashboard cố định (opaque hoàn toàn)
+color C_DASH_BG     = color.rgb(18, 18, 30)    // Nền tối đậm, đọc rõ
+color C_DASH_HEADER = color.rgb(30, 60, 120)   // Xanh đậm header
+color C_DASH_ROW1   = color.rgb(25, 25, 40)    // Hàng lẻ
+color C_DASH_ROW2   = color.rgb(35, 35, 55)    // Hàng chẵn (alternating)
+color C_LABEL_COL   = color.white              // Nhãn cột trái — trắng đậm, đọc rõ nhất
+
+if show_table and barstate.islast
+    var table dash = table.new(position.top_right, 2, 7,
+         bgcolor=C_DASH_BG,
+         border_color=color.rgb(80, 80, 120), border_width=1,
+         frame_color=color.rgb(60, 100, 200), frame_width=2)
+
+    // Header — nền xanh đậm, chữ trắng đậm
+    table.cell(dash, 0, 0, "DOW THEORY", text_color=color.white, text_size=size.normal, bgcolor=C_DASH_HEADER)
+    table.cell(dash, 1, 0, "DASHBOARD",  text_color=color.white, text_size=size.normal, bgcolor=C_DASH_HEADER)
+
+    // Xu hướng
+    trend_col    = is_uptrend ? color.lime : is_downtrend ? color.rgb(255, 80, 80) : color.white
+    trend_bg     = is_uptrend ? color.rgb(0, 60, 0) : is_downtrend ? color.rgb(60, 0, 0) : color.rgb(50, 50, 60)
+    table.cell(dash, 0, 1, "Xu hướng",  text_color=C_LABEL_COL, text_size=size.normal, bgcolor=C_DASH_ROW1)
+    table.cell(dash, 1, 1, trend_state,  text_color=trend_col,   text_size=size.normal, bgcolor=trend_bg)
+
+    // Giai đoạn Dow
+    phase_col = is_accumulation ? color.rgb(255, 220, 0) : is_participation ? color.lime : is_distribution ? color.rgb(255, 80, 80) : color.white
+    phase_bg  = is_accumulation ? color.rgb(50, 50, 0)   : is_participation ? color.rgb(0, 50, 0)          : is_distribution ? color.rgb(60, 10, 10)              : color.rgb(40, 40, 50)
+    table.cell(dash, 0, 2, "Giai đoạn", text_color=C_LABEL_COL, text_size=size.normal, bgcolor=C_DASH_ROW2)
+    table.cell(dash, 1, 2, dow_phase,   text_color=phase_col,   text_size=size.normal, bgcolor=phase_bg)
+
+    // Đỉnh gần nhất
+    ph_col = peak_type == "HH" ? color.lime : color.rgb(255, 100, 100)
+    ph_bg  = peak_type == "HH" ? color.rgb(0, 50, 0) : color.rgb(60, 0, 0)
+    table.cell(dash, 0, 3, "Đỉnh gần nhất", text_color=C_LABEL_COL, text_size=size.normal, bgcolor=C_DASH_ROW1)
+    table.cell(dash, 1, 3, peak_type + " (" + str.tostring(last_ph, "#.##") + ")",
+         text_color=ph_col, text_size=size.normal, bgcolor=ph_bg)
+
+    // Đáy gần nhất
+    pl_col = trough_type == "HL" ? color.lime : color.rgb(255, 100, 100)
+    pl_bg  = trough_type == "HL" ? color.rgb(0, 50, 0) : color.rgb(60, 0, 0)
+    table.cell(dash, 0, 4, "Đáy gần nhất", text_color=C_LABEL_COL, text_size=size.normal, bgcolor=C_DASH_ROW2)
+    table.cell(dash, 1, 4, trough_type + " (" + str.tostring(last_pl, "#.##") + ")",
+         text_color=pl_col, text_size=size.normal, bgcolor=pl_bg)
+
+    // Volume
+    vol_col = vol_confirm ? color.lime : vol_weak ? color.rgb(255, 80, 80) : color.rgb(255, 200, 0)
+    vol_bg  = vol_confirm ? color.rgb(0, 55, 0) : vol_weak ? color.rgb(60, 0, 0) : color.rgb(55, 45, 0)
+    table.cell(dash, 0, 5, "Volume",  text_color=C_LABEL_COL, text_size=size.normal, bgcolor=C_DASH_ROW1)
+    table.cell(dash, 1, 5, vol_status, text_color=vol_col,    text_size=size.normal, bgcolor=vol_bg)
+
+    // Hành động — ô lớn nhất, chữ to nổi bật nhất
+    string action  = ""
+    color  act_col = color.white
+    color  act_bg  = color.rgb(40, 40, 60)
+    if dow_buy_strong
+        action  := "★ MUA 100%"
+        act_col := color.white
+        act_bg  := color.rgb(0, 130, 0)
+    else if dow_buy_weak
+        action  := "◆ MUA 50% (Vol yếu)"
+        act_col := color.white
+        act_bg  := color.rgb(0, 60, 120)
+    else if kt_signal
+        action  := "▲ MUA DÒ 30%"
+        act_col := color.white
+        act_bg  := color.rgb(120, 0, 140)
+    else if dow_sell_strong
+        action  := "✖ BÁN CẮT LỖ"
+        act_col := color.white
+        act_bg  := color.rgb(180, 0, 0)
+    else if dow_sell_weak
+        action  := "⚠ GÃY YẾU — Chờ"
+        act_col := color.white
+        act_bg  := color.rgb(120, 50, 0)
+    else if is_distribution
+        action  := "⚠ PHÂN PHỐI — Cảnh giác"
+        act_col := color.white
+        act_bg  := color.rgb(140, 60, 0)
+    else if is_accumulation
+        action  := "◉ TÍCH LŨY — Theo dõi"
+        act_col := color.white
+        act_bg  := color.rgb(60, 60, 0)
+    else
+        action  := "— CHỜ TÍN HIỆU"
+        act_col := color.white
+        act_bg  := color.rgb(35, 35, 50)
+
+    table.cell(dash, 0, 6, "Hành động", text_color=color.white, text_size=size.normal, bgcolor=C_DASH_HEADER)
+    table.cell(dash, 1, 6, action,       text_color=act_col,    text_size=size.large,  bgcolor=act_bg)
+
+// ╔════════════════════════════════════════════════════════════════╗
+// ║  PHẦN 9: ALERTS — CẢNH BÁO TỰ ĐỘNG                            ║
+// ╚════════════════════════════════════════════════════════════════╝
+
+alertcondition(dow_buy_strong,   title="Dow Breakout Mạnh",       message="🟢 DOW BREAKOUT + Volume xác nhận! Mua 100%")
+alertcondition(dow_buy_weak,     title="Dow Breakout Yếu",        message="🟡 Dow Breakout nhưng Volume yếu — Cân nhắc")
+alertcondition(kt_signal,        title="Kết thúc giảm (KT)",      message="🟣 Tín hiệu KT — Mua dò 30%")
+alertcondition(dow_sell_strong,  title="Gãy Dow Mạnh",            message="🔴 GÃY DOW + Volume xác nhận! Bán cắt lỗ!")
+alertcondition(dow_sell_weak,    title="Gãy Dow Yếu (Bear Trap?)", message="🟠 Gãy Dow nhưng Vol yếu — Có thể Bear Trap")
+alertcondition(box_breakout_strong, title="Breakout Nền Giá",     message="🟡 Bứt phá nền giá + Volume mạnh!")
+alertcondition(vol_div_warn,     title="Phân kỳ Volume",          message="⚠️ Đỉnh mới nhưng Volume yếu — Cảnh giác!")
